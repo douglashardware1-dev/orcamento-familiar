@@ -21,13 +21,44 @@ const fn = v => nbr.format(v||0);
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 const clone = o => JSON.parse(JSON.stringify(o));
+// Valores em reais: 14200 = R$ 14.200,00; centavos só depois da vírgula (14200,50)
 function parseBRL(s){
   s=String(s??'').trim().replace(/[R$\s]/g,'');
   if(!s) return 0;
-  if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
-  const n=parseFloat(s); return isFinite(n)?Math.round(n*100)/100:0;
+  let int, dec='';
+  if(s.includes(',')){ const k=s.indexOf(','); int=s.slice(0,k); dec=s.slice(k+1); }
+  else if(/^\d+\.\d{1,2}$/.test(s)){ [int,dec]=s.split('.'); }
+  else int=s;
+  int=int.replace(/\D/g,''); dec=dec.replace(/\D/g,'').slice(0,2);
+  const n=parseFloat((int||'0')+'.'+(dec||'0')); return isFinite(n)?Math.round(n*100)/100:0;
 }
-const toInput = v => v ? String((+v).toFixed(2)).replace('.',',') : '';
+const milhar = d => d.replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+function toInput(v){
+  v=+v||0; if(!v) return '';
+  const [i,c]=v.toFixed(2).split('.');
+  return milhar(i)+(c==='00'?'':','+c);
+}
+// Formata o campo enquanto a pessoa digita: pontos de milhar automáticos, vírgula para centavos
+function campoDinheiro(el){
+  if(!el) return;
+  const prev=document.createElement('span'); prev.className='small muted'; el.after(prev);
+  const fmtCampo=()=>{
+    const v=el.value; const k=v.indexOf(',');
+    const int=(k<0?v:v.slice(0,k)).replace(/\D/g,'');
+    const dec=k<0?null:v.slice(k+1).replace(/\D/g,'').slice(0,2);
+    el.value = (int?milhar(int):(dec!==null?'0':'')) + (dec!==null?','+dec:'');
+    prev.textContent = el.value ? '= '+fmt(parseBRL(el.value)) : '';
+  };
+  el.addEventListener('beforeinput',e=>{
+    if(e.data===',' || e.data==='.'){
+      e.preventDefault();
+      if(!el.value.includes(',')){ el.value=(el.value||'0')+','; fmtCampo(); }
+    }
+  });
+  el.addEventListener('input',()=>{ fmtCampo(); try{ el.setSelectionRange(el.value.length, el.value.length); }catch(e){} });
+  el.addEventListener('focus',()=>{ setTimeout(()=>{ try{ el.setSelectionRange(el.value.length, el.value.length); }catch(e){} },0); });
+  fmtCampo();
+}
 const daysIn = (y,m) => new Date(y,m+1,0).getDate();
 
 /* ---------- Armazenamento no aparelho ---------- */
@@ -426,10 +457,10 @@ function renderSheet(){
       ${c.k==='cartao'?`<div class="field"><label for="f-parc">Parcela (atual/total)</label><input id="f-parc" value="${d.parcTotal?`${d.parcAtual||1}/${d.parcTotal}`:''}" placeholder="3/10"></div>`:'<div></div>'}
     </div>
     <div class="two">
-      <div class="field"><label for="f-prev">${c.prev} (R$)</label><input id="f-prev" inputmode="decimal" value="${toInput(d.previsto)}" placeholder="0,00"></div>
-      <div class="field"><label for="f-real">${c.real} (R$)</label><input id="f-real" inputmode="decimal" value="${toInput(d.realizado)}" placeholder="0,00"></div>
+      <div class="field"><label for="f-prev">${c.prev} (R$)</label><input id="f-prev" inputmode="decimal" autocomplete="off" value="${toInput(d.previsto)}" placeholder="0"></div>
+      <div class="field"><label for="f-real">${c.real} (R$)</label><input id="f-real" inputmode="decimal" autocomplete="off" value="${toInput(d.realizado)}" placeholder="0"></div>
     </div>
-    ${c.invest?(edit.id&&itemAnterior(Y,M,d)?`<div class="field"><label>Saldo antes deste mês</label><div class="num" style="padding:4px 0;font-weight:600">${fmt(saldoAnt(Y,M,d))}</div><span class="small muted">Calculado a partir de ${MESES[itemAnterior(Y,M,d).m]}: saldo anterior + aplicado.</span></div>`:`<div class="field"><label for="f-saldo">Saldo antes deste mês (R$)</label><input id="f-saldo" inputmode="decimal" value="${toInput(d.saldo)}" placeholder="0,00"></div>`):''}
+    ${c.invest?(edit.id&&itemAnterior(Y,M,d)?`<div class="field"><label>Saldo antes deste mês</label><div class="num" style="padding:4px 0;font-weight:600">${fmt(saldoAnt(Y,M,d))}</div><span class="small muted">Calculado a partir de ${MESES[itemAnterior(Y,M,d).m]}: saldo anterior + aplicado.</span></div>`:`<div class="field"><label for="f-saldo">Saldo antes deste mês (R$)</label><input id="f-saldo" inputmode="decimal" autocomplete="off" value="${toInput(d.saldo)}" placeholder="0"></div>`):''}
     <button type="button" class="link" id="f-same">${c.real} = ${c.prev.toLowerCase()}</button>
     <div class="actions">
       ${edit.id?`<button type="button" class="btn danger ${edit.armed?'armed':''}" id="f-del">${edit.armed?'Confirmar':'Excluir'}</button>`:`<button type="button" class="btn ghost" id="f-cancel">Cancelar</button>`}
@@ -440,7 +471,8 @@ function renderSheet(){
     if($('f-parc')){ const m=/^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec($('f-parc').value); if(m){d.parcAtual=+m[1];d.parcTotal=+m[2]} else {delete d.parcAtual;delete d.parcTotal} } };
   $('scrim').onclick=closeSheet;
   $('f-cancel')&&($('f-cancel').onclick=closeSheet);
-  $('f-same').onclick=()=>{ $('f-real').value=$('f-prev').value; };
+  ['f-prev','f-real','f-saldo'].forEach(id=>campoDinheiro($(id)));
+  $('f-same').onclick=()=>{ $('f-real').value=$('f-prev').value; $('f-real').dispatchEvent(new Event('input')); };
   $('f-del')&&($('f-del').onclick=()=>{ if(!edit.armed){ read(); edit.armed=true; renderSheet(); return; } data.itens=data.itens.filter(x=>x.id!==edit.id); edit=null; save(); });
   $('sheetBody').onsubmit=e=>{ e.preventDefault(); read(); if(!d.nome.trim()) return $('f-nome').focus();
     d.nome=d.nome.trim();
